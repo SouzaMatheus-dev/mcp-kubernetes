@@ -24,9 +24,8 @@ builder.Services
         options.ServerInstructions =
             "Especialista em Kubernetes corporativo (somente leitura). " +
             "Antes de concluir: 1) ContextoAtual para saber o cluster, " +
-            "2) escopo mínimo de namespace/workload, " +
-            "3) ListarPods/ObterWorkload para estado, " +
-            "4) ListarEventos e LogsPod para evidência. " +
+            "2) DiagnosticarWorkload no namespace e workload do sintoma, " +
+            "3) só então ObterPod/LogsPod se o veredito pedir detalhe. " +
             "Nunca aplique, delete, faça scale, restart ou exec. " +
             "Não leia valores de Secret. Se a correção exigir escrita, apenas recomende.";
     })

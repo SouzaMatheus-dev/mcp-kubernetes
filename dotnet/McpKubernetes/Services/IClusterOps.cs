@@ -10,7 +10,13 @@ public interface IClusterOps
 
     Task<string> ListNamespacesAsync();
 
-    Task<string> ListPodsAsync(string @namespace, string? labelSelector);
+    Task<string> ListPodsAsync(
+        string @namespace,
+        string? labelSelector,
+        string? prefix = null,
+        string? workload = null,
+        int? limite = null,
+        int? pagina = null);
 
     Task<string> GetPodAsync(string name, string @namespace);
 
