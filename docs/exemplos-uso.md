@@ -5,11 +5,11 @@ O agente deve começar pelo escopo mínimo e só então buscar logs/events.
 ```text
 contexto_atual()
 listar_namespaces()
-listar_deployments(namespace="saf-prod")
-listar_pods(namespace="saf-prod", labelSelector="app=payment-api")
-obter_pod(name="payment-api-7d9f", namespace="saf-prod")
-listar_eventos(namespace="saf-prod", involvedObject="payment-api-7d9f")
-logs_pod(name="payment-api-7d9f", namespace="saf-prod", tail=150, previous=true)
+listar_deployments(namespace="app-prod")
+listar_pods(namespace="app-prod", labelSelector="app=payment-api")
+obter_pod(name="payment-api-7d9f", namespace="app-prod")
+listar_eventos(namespace="app-prod", involvedObject="payment-api-7d9f")
+logs_pod(name="payment-api-7d9f", namespace="app-prod", tail=150, previous=true)
 ```
 
 ## Sintomas
@@ -23,4 +23,4 @@ logs_pod(name="payment-api-7d9f", namespace="saf-prod", tail=150, previous=true)
 
 ## Secret
 
-`obter_recurso(kind="Secret", name="app-secret", namespace="saf-prod")` devolve nome, tipo e chaves. Nunca o `data`.
+`obter_recurso(kind="Secret", name="app-secret", namespace="app-prod")` devolve nome, tipo e chaves. Nunca o `data`.
