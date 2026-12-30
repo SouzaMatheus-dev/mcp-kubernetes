@@ -43,8 +43,9 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
             await ProbeAsync($"GET /api/v1/pod/{ns}", () => _client.Value.GetJsonAsync($"api/v1/pod/{Uri.EscapeDataString(ns)}?itemsPerPage=1")).ConfigureAwait(false),
             await ProbeAsync($"GET /api/v1/deployment/{ns}", () => _client.Value.GetJsonAsync($"api/v1/deployment/{Uri.EscapeDataString(ns)}?itemsPerPage=1")).ConfigureAwait(false),
             await ProbeAsync($"GET /api/v1/event/{ns}", () => _client.Value.GetJsonAsync($"api/v1/event/{Uri.EscapeDataString(ns)}?itemsPerPage=1")).ConfigureAwait(false),
+            await ProbeAsync($"GET /api/v1/ingress/{ns}", () => _client.Value.GetJsonAsync($"api/v1/ingress/{Uri.EscapeDataString(ns)}?itemsPerPage=1")).ConfigureAwait(false),
             "",
-            "Como ler: ok = o portal Dashboard aceitou o token. 401 = token expirado (renove no portal, não no pacote). 403 = SA sem leitura. 404 = host/path errado.",
+            "Como ler: ok = o portal Dashboard aceitou o token. 401 = token expirado (renove no portal, não no pacote). 403 = SA sem leitura. 404 = host/path errado ou API ausente neste cluster.",
         };
         return string.Join(Environment.NewLine, lines);
     }
@@ -61,22 +62,38 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
         return KubernetesReader.Table(["NAMESPACE", "STATUS", "AGE"], rows);
     }
 
-    public async Task<string> ListPodsAsync(string @namespace, string? labelSelector)
+    public async Task<string> ListPodsAsync(
+        string @namespace,
+        string? labelSelector,
+        string? prefix = null,
+        string? workload = null,
+        int? limite = null,
+        int? pagina = null)
     {
-        var items = await ListAsync("pod", "pods", @namespace).ConfigureAwait(false);
-        var rows = items
+        var page = await ListAsync("pod", "pods", @namespace).ConfigureAwait(false);
+        var filtered = page.Items
             .Where(p => DashboardJson.MatchesLabels(p, labelSelector))
-            .Take(_config.MaxRows)
-            .Select(pod => (IReadOnlyList<string>)
-            [
-                DashboardJson.ObjectName(pod),
-                Ready(pod),
-                DashboardJson.FirstText(pod, ["podStatus", "status"], ["podStatus", "podPhase"], ["status", "phase"]),
-                DashboardJson.FirstText(pod, ["restartCount"], ["podStatus", "restartCount"]),
-                KubernetesReader.Age(DashboardJson.Timestamp(pod, "objectMeta", "creationTimestamp")),
-                DashboardJson.FirstText(pod, ["nodeName"], ["objectMeta", "nodeName"]),
-            ]);
-        return KubernetesReader.Table(["NAME", "READY", "STATUS", "RESTARTS", "AGE", "NODE"], rows);
+            .Where(p => MatchesName(DashboardJson.ObjectName(p), prefix, workload))
+            .ToList();
+        var limit = ClampLimit(limite);
+        var pageNumber = Math.Max(1, pagina ?? 1);
+        var slice = filtered.Skip((pageNumber - 1) * limit).Take(limit).ToList();
+        var rows = slice.Select(pod => (IReadOnlyList<string>)
+        [
+            DashboardJson.ObjectName(pod),
+            DashboardStatus.PodReady(pod),
+            DashboardStatus.PodPhase(pod),
+            DashboardStatus.PodRestarts(pod),
+            KubernetesReader.Age(DashboardJson.Timestamp(pod, "objectMeta", "creationTimestamp")),
+            DashboardJson.FirstText(pod, ["nodeName"], ["objectMeta", "nodeName"], ["spec", "nodeName"]),
+        ]);
+        var table = KubernetesReader.Table(["NAME", "READY", "STATUS", "RESTARTS", "AGE", "NODE"], rows);
+        return KubernetesReader.WithTruncation(
+            table,
+            slice.Count,
+            Math.Max(filtered.Count, page.Total),
+            limit,
+            "Refine com prefixo, workload, labelSelector, limite ou pagina.");
     }
 
     public async Task<string> GetPodAsync(string name, string @namespace)
@@ -121,17 +138,27 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
 
         try
         {
-            return DashboardJson.ExtractLogs(await _client.Value.GetRawAsync(official).ConfigureAwait(false));
+            return SensitiveDataRedactor.Redact(DashboardJson.ExtractLogs(await _client.Value.GetRawAsync(official).ConfigureAwait(false)));
         }
         catch (HttpRequestException)
         {
-            return DashboardJson.ExtractLogs(await _client.Value.GetRawAsync(simple).ConfigureAwait(false));
+            return SensitiveDataRedactor.Redact(DashboardJson.ExtractLogs(await _client.Value.GetRawAsync(simple).ConfigureAwait(false)));
         }
     }
 
     public async Task<string> ListEventsAsync(string @namespace, string? involvedObject)
     {
-        var items = await ListAsync("event", "events", @namespace).ConfigureAwait(false);
+        ListPage page;
+        try
+        {
+            page = await ListAsync("event", "events", @namespace).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.Message.Contains("404", StringComparison.Ordinal))
+        {
+            return "Eventos indisponíveis neste Dashboard (404). Confira o namespace e use diagnosticar_acesso. Detalhe: " + ex.Message;
+        }
+
+        var items = page.Items;
         if (!string.IsNullOrWhiteSpace(involvedObject))
         {
             items = items.Where(ev =>
@@ -139,11 +166,12 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
                     .Contains(involvedObject, StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
-        var rows = items
+        var slice = items
             .OrderByDescending(ev => DashboardJson.Timestamp(ev, "lastSeen")
                 ?? DashboardJson.Timestamp(ev, "objectMeta", "creationTimestamp"))
             .Take(_config.MaxRows)
-            .Select(ev => (IReadOnlyList<string>)
+            .ToList();
+        var rows = slice.Select(ev => (IReadOnlyList<string>)
             [
                 KubernetesReader.Age(
                     DashboardJson.Timestamp(ev, "lastSeen")
@@ -152,53 +180,72 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
                 DashboardJson.FirstText(ev, ["reason"]),
                 DashboardJson.FirstText(ev, ["involvedObject", "kind"]),
                 DashboardJson.FirstText(ev, ["involvedObject", "name"]),
-                DashboardJson.FirstText(ev, ["message"]),
+                SensitiveDataRedactor.Redact(DashboardJson.FirstText(ev, ["message"])),
             ]);
-        return KubernetesReader.Table(["AGE", "TYPE", "REASON", "KIND", "OBJECT", "MESSAGE"], rows);
+        return KubernetesReader.WithTruncation(
+            KubernetesReader.Table(["AGE", "TYPE", "REASON", "KIND", "OBJECT", "MESSAGE"], rows),
+            slice.Count,
+            Math.Max(items.Count, page.Total),
+            _config.MaxRows,
+            "Filtre por involvedObject ou reduza o namespace.");
     }
 
     public async Task<string> ListDeploymentsAsync(string @namespace, string? labelSelector)
     {
-        var items = await ListAsync("deployment", "deployments", @namespace).ConfigureAwait(false);
-        var rows = items
-            .Where(d => DashboardJson.MatchesLabels(d, labelSelector))
-            .Take(_config.MaxRows)
-            .Select(d => (IReadOnlyList<string>)
+        var page = await ListAsync("deployment", "deployments", @namespace).ConfigureAwait(false);
+        var filtered = page.Items.Where(d => DashboardJson.MatchesLabels(d, labelSelector)).ToList();
+        var slice = filtered.Take(_config.MaxRows).ToList();
+        var rows = slice.Select(d => (IReadOnlyList<string>)
             [
                 DashboardJson.ObjectName(d),
-                $"{DashboardJson.Text(d, "pods", "running")}/{DashboardJson.FirstText(d, ["pods", "desired"], ["pods", "wanted"])}",
-                DashboardJson.FirstText(d, ["pods", "failed"], ["pods", "pending"]),
+                DashboardStatus.WorkloadReady(d),
+                DashboardStatus.WorkloadUnavailable(d),
                 KubernetesReader.Age(DashboardJson.Timestamp(d, "objectMeta", "creationTimestamp")),
             ]);
-        return KubernetesReader.Table(["NAME", "READY", "UNAVAILABLE", "AGE"], rows);
+        return KubernetesReader.WithTruncation(
+            KubernetesReader.Table(["NAME", "READY", "UNAVAILABLE", "AGE"], rows),
+            slice.Count,
+            Math.Max(filtered.Count, page.Total),
+            _config.MaxRows,
+            "Use labelSelector para reduzir a lista.");
     }
 
     public async Task<string> ListReplicaSetsAsync(string @namespace, string? labelSelector)
     {
-        var items = await ListAsync("replicaset", "replicaSets", "replicasets", @namespace).ConfigureAwait(false);
-        var rows = items
-            .Where(rs => DashboardJson.MatchesLabels(rs, labelSelector))
-            .Take(_config.MaxRows)
-            .Select(rs => (IReadOnlyList<string>)
+        var page = await ListAsync("replicaset", "replicaSets", "replicasets", @namespace).ConfigureAwait(false);
+        var filtered = page.Items.Where(rs => DashboardJson.MatchesLabels(rs, labelSelector)).ToList();
+        var slice = filtered.Take(_config.MaxRows).ToList();
+        var rows = slice.Select(rs => (IReadOnlyList<string>)
             [
                 DashboardJson.ObjectName(rs),
-                $"{DashboardJson.Text(rs, "pods", "running")}/{DashboardJson.FirstText(rs, ["pods", "desired"], ["pods", "wanted"])}",
+                DashboardStatus.WorkloadReady(rs),
                 KubernetesReader.Age(DashboardJson.Timestamp(rs, "objectMeta", "creationTimestamp")),
             ]);
-        return KubernetesReader.Table(["NAME", "READY", "AGE"], rows);
+        return KubernetesReader.WithTruncation(
+            KubernetesReader.Table(["NAME", "READY", "AGE"], rows),
+            slice.Count,
+            Math.Max(filtered.Count, page.Total),
+            _config.MaxRows,
+            "Use labelSelector para reduzir a lista.");
     }
 
     public async Task<string> ListServicesAsync(string @namespace)
     {
-        var items = await ListAsync("service", "services", @namespace).ConfigureAwait(false);
-        var rows = items.Take(_config.MaxRows).Select(svc => (IReadOnlyList<string>)
+        var page = await ListAsync("service", "services", @namespace).ConfigureAwait(false);
+        var slice = page.Items.Take(_config.MaxRows).ToList();
+        var rows = slice.Select(svc => (IReadOnlyList<string>)
         [
             DashboardJson.ObjectName(svc),
             DashboardJson.FirstText(svc, ["type"], ["internalEndpoint", "type"]),
             DashboardJson.FirstText(svc, ["clusterIP"], ["internalEndpoint", "host"]),
             Ports(svc),
         ]);
-        return KubernetesReader.Table(["NAME", "TYPE", "CLUSTER-IP", "PORTS"], rows);
+        return KubernetesReader.WithTruncation(
+            KubernetesReader.Table(["NAME", "TYPE", "CLUSTER-IP", "PORTS"], rows),
+            slice.Count,
+            Math.Max(page.Items.Count, page.Total),
+            _config.MaxRows,
+            "Reduza o namespace ou use listar_recursos com filtro.");
     }
 
     public async Task<string> GetResourceAsync(string kind, string name, string @namespace)
@@ -236,7 +283,8 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
 
     public async Task<string> UsoRecursosPodsAsync(string @namespace, string? name)
     {
-        var items = await ListAsync("pod", "pods", @namespace).ConfigureAwait(false);
+        var page = await ListAsync("pod", "pods", @namespace).ConfigureAwait(false);
+        var items = page.Items;
         if (!string.IsNullOrWhiteSpace(name))
         {
             items = items.Where(p => DashboardJson.ObjectName(p).Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -246,8 +294,8 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
         [
             DashboardJson.ObjectName(pod),
             DashboardJson.FirstContainer(pod),
-            DashboardJson.FirstText(pod, ["metrics", "cpuUsage"], ["metrics", "cpu"]),
-            DashboardJson.FirstText(pod, ["metrics", "memoryUsage"], ["metrics", "memory"]),
+            DashboardStatus.FormatCpu(DashboardJson.FirstText(pod, ["metrics", "cpuUsage"], ["metrics", "cpu"])),
+            DashboardStatus.FormatMemory(DashboardJson.FirstText(pod, ["metrics", "memoryUsage"], ["metrics", "memory"])),
         ]);
 
         var table = KubernetesReader.Table(["POD", "CONTAINER", "CPU", "MEMORY"], rows);
@@ -272,11 +320,19 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
             return $"Kind '{kind}' não suportado. Use Pod, Deployment, ReplicaSet, Service, ConfigMap, HPA, StatefulSet, DaemonSet, Event, Ingress ou Secret (metadados).";
         }
 
-        var items = await ListAsync(route, listKey ?? route + "s", @namespace).ConfigureAwait(false);
-        var rows = items
-            .Where(i => DashboardJson.MatchesLabels(i, labelSelector))
-            .Take(_config.MaxRows)
-            .Select(item => (IReadOnlyList<string>)
+        ListPage page;
+        try
+        {
+            page = await ListAsync(route, listKey ?? route + "s", @namespace).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.Message.Contains("404", StringComparison.Ordinal))
+        {
+            return $"Kind '{kind}' indisponível neste Dashboard (404). Confira o cluster com diagnosticar_acesso. Detalhe: {ex.Message}";
+        }
+
+        var filtered = page.Items.Where(i => DashboardJson.MatchesLabels(i, labelSelector)).ToList();
+        var slice = filtered.Take(_config.MaxRows).ToList();
+        var rows = slice.Select(item => (IReadOnlyList<string>)
             [
                 DashboardJson.ObjectName(item),
                 KubernetesReader.IsSecretKind(kind)
@@ -284,20 +340,27 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
                     : DashboardJson.FirstText(item, ["type"], ["status"]),
                 KubernetesReader.Age(DashboardJson.Timestamp(item, "objectMeta", "creationTimestamp")),
             ]);
-        return KubernetesReader.Table(["NAME", "TYPE", "AGE"], rows);
+        return KubernetesReader.WithTruncation(
+            KubernetesReader.Table(["NAME", "TYPE", "AGE"], rows),
+            slice.Count,
+            Math.Max(filtered.Count, page.Total),
+            _config.MaxRows,
+            "Use labelSelector para reduzir a lista.");
     }
 
-    private async Task<IReadOnlyList<JsonElement>> ListAsync(string route, string listKey, string @namespace) =>
+    private async Task<ListPage> ListAsync(string route, string listKey, string @namespace) =>
         await ListAsync(route, listKey, listKey, @namespace).ConfigureAwait(false);
 
-    private async Task<IReadOnlyList<JsonElement>> ListAsync(string route, string listKey, string altKey, string @namespace)
+    private async Task<ListPage> ListAsync(string route, string listKey, string altKey, string @namespace)
     {
         var collected = new List<JsonElement>();
         var page = 1;
         var pageSize = Math.Clamp(_config.MaxRows, 1, 100);
         var escaped = Uri.EscapeDataString(@namespace);
+        var totalItems = 0;
+        var cap = Math.Max(_config.MaxRows * 10, 1000);
 
-        while (collected.Count < _config.MaxRows)
+        while (collected.Count < cap)
         {
             var url = route.Equals("namespace", StringComparison.OrdinalIgnoreCase)
                 ? $"api/v1/namespace?itemsPerPage={pageSize}&page={page}"
@@ -312,7 +375,12 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
 
             collected.AddRange(batch);
             var total = DashboardJson.Text(root, "listMeta", "totalItems");
-            if (!int.TryParse(total, out var totalItems) || collected.Count >= totalItems)
+            if (int.TryParse(total, out totalItems) && collected.Count >= totalItems)
+            {
+                break;
+            }
+
+            if (!int.TryParse(total, out _) && batch.Count < pageSize)
             {
                 break;
             }
@@ -320,7 +388,12 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
             page++;
         }
 
-        return collected;
+        if (totalItems <= 0)
+        {
+            totalItems = collected.Count;
+        }
+
+        return new ListPage(collected, totalItems, collected.Count < totalItems);
     }
 
     private Task<JsonElement> GetAsync(string route, string @namespace, string? name)
@@ -353,16 +426,30 @@ public sealed class DashboardClusterOps : IClusterOps, IDisposable
             _ => (null, null),
         };
 
-    private static string Ready(JsonElement pod)
+    private int ClampLimit(int? limite)
     {
-        var ready = DashboardJson.FirstText(pod, ["podStatus", "ready"], ["ready"]);
-        if (ready != "-")
+        var value = limite ?? _config.MaxRows;
+        return Math.Clamp(value, 1, _config.MaxRows);
+    }
+
+    private static bool MatchesName(string name, string? prefix, string? workload)
+    {
+        if (!string.IsNullOrWhiteSpace(prefix) &&
+            !name.StartsWith(prefix.Trim(), StringComparison.OrdinalIgnoreCase))
         {
-            return ready;
+            return false;
         }
 
-        return DashboardJson.FirstText(pod, ["podStatus", "status"]) == "Running" ? "1/1" : "0/1";
+        if (!string.IsNullOrWhiteSpace(workload) &&
+            !name.Contains(workload.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
     }
+
+    private sealed record ListPage(IReadOnlyList<JsonElement> Items, int Total, bool Truncated);
 
     private static string Ports(JsonElement service)
     {

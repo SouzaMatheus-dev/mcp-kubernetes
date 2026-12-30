@@ -35,6 +35,7 @@ Repositório: https://github.com/SouzaMatheus-dev/mcp-kubernetes
 - Lê logs com recorte (`tail`, `sinceSeconds`, `previous`)
 - Consulta CPU/memória se o metrics-server existir
 - Recusa Secret: devolve só nome, tipo e quantidade de chaves
+- Mascara senha, token, JWT, connection string, e-mail e CPF em `obter_pod`, `obter_recurso` e `logs_pod`
 
 ## O que este pacote NÃO faz
 
@@ -377,10 +378,11 @@ Dois ambientes (DEV + PROD) = duas entradas no `settings.json`, cada uma com
 | --- | --- | --- |
 | `contexto_atual` | — | contexto kube, host, versão do cluster, modo leitura |
 | `diagnosticar_acesso` | `namespace` | nativo: /version, pods, HPA v1/v2, metrics · dashboard: /namespace, /pod, /deployment, /event |
+| `diagnosticar_workload` | `workload`, `namespace`, `tail` | veredito, pods, eventos e logs numa chamada |
 | `listar_namespaces` | — | namespaces visíveis (nome, status, age) |
 | `listar_deployments` | `namespace`, `labelSelector` | replicas ready/desired, unavailable, age |
 | `listar_replica_sets` | `namespace`, `labelSelector` | ReplicaSets do namespace |
-| `listar_pods` | `namespace`, `labelSelector` | ready, phase, restarts, age, node |
+| `listar_pods` | `namespace`, `labelSelector`, `prefixo`, `workload`, `limite`, `pagina` | ready, phase, restarts, age, node. Lista truncada avisa o total e como refinar |
 | `listar_services` | `namespace` | type, clusterIP, ports |
 | `listar_recursos` | `kind`, `namespace`, `labelSelector` | listagem por kind |
 
@@ -388,7 +390,7 @@ Dois ambientes (DEV + PROD) = duas entradas no `settings.json`, cada uma com
 
 | Ferramenta | Parâmetros | O que devolve |
 | --- | --- | --- |
-| `obter_pod` | `name`, `namespace` | YAML do pod (status, probes, imagem, limites) |
+| `obter_pod` | `name`, `namespace` | YAML/JSON do pod com senha, token e chave mascarados |
 | `obter_deployment` | `name`, `namespace` | YAML do Deployment |
 | `obter_service` | `name`, `namespace` | YAML do Service |
 | `obter_recurso` | `kind`, `name`, `namespace` | get genérico (veja kinds abaixo) |
@@ -403,7 +405,7 @@ Kinds aceitos em `obter_recurso` / `listar_recursos`:
 | Ferramenta | Parâmetros | O que devolve |
 | --- | --- | --- |
 | `listar_eventos` | `namespace`, `involvedObject` | type, reason, kind, objeto, message |
-| `logs_pod` | `name`, `namespace`, `container`, `tail` (1–200), `sinceSeconds` (só nativo), `previous` | texto do log (Dashboard: `logs[].content`) |
+| `logs_pod` | `name`, `namespace`, `container`, `tail` (1–200), `sinceSeconds` (só nativo), `previous` | texto do log com JWT, token, senha, e-mail e CPF mascarados |
 | `uso_recursos_pods` | `namespace`, `name` | CPU/memória por container (metrics-server) |
 
 `previous=true` lê o container que acabou de morrer — use em CrashLoop/OOM.
@@ -417,11 +419,9 @@ Não varra o cluster. Vá do sintoma ao recurso:
 1. `contexto_atual` — confirmar **qual** cluster e a versão do servidor
    Se der 404: rode `diagnosticar_acesso` antes de listar pods
 2. `listar_namespaces` ou use o namespace do mapa/pedido
-3. `listar_deployments` / `listar_pods` **só nesse namespace**
-4. `obter_pod` ou `obter_deployment` do alvo
-5. `listar_eventos` com `involvedObject` = nome do pod/deploy
-6. `logs_pod` com `tail` pequeno; se reiniciou, `previous=true`
-7. Só então formule hipótese. Sem evidência = “evidência insuficiente”
+3. `diagnosticar_workload` com o namespace e o nome do workload
+4. Só se o veredito pedir detalhe: `obter_pod`, `listar_eventos` ou `logs_pod`
+5. Só então formule hipótese. Sem evidência = “evidência insuficiente”
 
 ### Cenários
 
@@ -474,6 +474,8 @@ responde `Bloqueado: informe namespace` (exceto `listar_namespaces` e
 
 - Nenhuma operação mutável está implementada no código
 - `Secret`: nunca retorna `data` / valores — só nome, type e chaves
+- `obter_pod`, `obter_recurso` e `logs_pod` mascaram senha, token, JWT, connection string, e-mail e CPF antes da resposta
+- Listagens truncadas informam quantidade exibida, limite e como refinar (`prefixo`, `workload`, `pagina`)
 - Permissões reais vêm do **RBAC** do cluster
 - Prefira ServiceAccount só com `get`, `list`, `watch` e `pods/log`
 - `trust: false` no cliente MCP: confirme tools inesperadas

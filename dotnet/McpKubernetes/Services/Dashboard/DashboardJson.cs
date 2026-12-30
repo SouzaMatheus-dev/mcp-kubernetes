@@ -157,17 +157,17 @@ internal static class DashboardJson
 
     internal static string PrettyRedacted(JsonElement element, string kind)
     {
-        if (!KubernetesReader.IsSecretKind(kind))
+        if (KubernetesReader.IsSecretKind(kind))
         {
-            return JsonSerializer.Serialize(element, Pretty);
+            return KubernetesReader.JoinLines(
+                "kind=Secret",
+                $"namespace={ObjectNamespace(element)}",
+                $"name={ObjectName(element)}",
+                $"type={FirstText(element, ["type"], ["secretType"])}",
+                "data=OMITIDO");
         }
 
-        return KubernetesReader.JoinLines(
-            "kind=Secret",
-            $"namespace={ObjectNamespace(element)}",
-            $"name={ObjectName(element)}",
-            $"type={FirstText(element, ["type"], ["secretType"])}",
-            "data=OMITIDO");
+        return SensitiveDataRedactor.RedactJson(element);
     }
 
     internal static string FirstContainer(JsonElement pod)
@@ -230,7 +230,7 @@ internal static class DashboardJson
             if (TryGet(root, "logs", out var logs))
             {
                 var text = FlattenLogs(logs);
-                return string.IsNullOrWhiteSpace(text) ? "(log vazio)" : text;
+                return string.IsNullOrWhiteSpace(text) ? "(log vazio)" : SensitiveDataRedactor.Redact(text);
             }
         }
         catch (Exception)
@@ -240,7 +240,7 @@ internal static class DashboardJson
 
         return raw.TrimStart().StartsWith('{')
             ? "(log vazio: o portal devolveu JSON sem campo logs[].content)"
-            : raw.TrimEnd();
+            : SensitiveDataRedactor.Redact(raw.TrimEnd());
     }
 
     private static string FlattenLogs(JsonElement logs) =>

@@ -23,13 +23,25 @@ public sealed class NativeClusterOps(McpConfig config, KubernetesReader reader) 
         return KubernetesReader.Table(["NAMESPACE", "STATUS", "AGE"], rows);
     }
 
-    public async Task<string> ListPodsAsync(string @namespace, string? labelSelector)
+    public async Task<string> ListPodsAsync(
+        string @namespace,
+        string? labelSelector,
+        string? prefix = null,
+        string? workload = null,
+        int? limite = null,
+        int? pagina = null)
     {
         var list = await reader.Client.CoreV1.ListNamespacedPodAsync(
             @namespace,
             labelSelector: EmptyToNull(labelSelector)).ConfigureAwait(false);
 
-        var rows = list.Items.Take(config.MaxRows).Select(pod => (IReadOnlyList<string>)
+        var filtered = list.Items
+            .Where(pod => MatchesName(pod.Name(), prefix, workload))
+            .ToList();
+        var limit = Math.Clamp(limite ?? config.MaxRows, 1, config.MaxRows);
+        var pageNumber = Math.Max(1, pagina ?? 1);
+        var slice = filtered.Skip((pageNumber - 1) * limit).Take(limit).ToList();
+        var rows = slice.Select(pod => (IReadOnlyList<string>)
         [
             pod.Name(),
             Ready(pod),
@@ -38,7 +50,12 @@ public sealed class NativeClusterOps(McpConfig config, KubernetesReader reader) 
             KubernetesReader.Age(pod.CreationTimestamp()),
             pod.Spec?.NodeName ?? "-",
         ]);
-        return KubernetesReader.Table(["NAME", "READY", "STATUS", "RESTARTS", "AGE", "NODE"], rows);
+        return KubernetesReader.WithTruncation(
+            KubernetesReader.Table(["NAME", "READY", "STATUS", "RESTARTS", "AGE", "NODE"], rows),
+            slice.Count,
+            filtered.Count,
+            limit,
+            "Refine com prefixo, workload, labelSelector, limite ou pagina.");
     }
 
     public async Task<string> GetPodAsync(string name, string @namespace)
@@ -73,10 +90,10 @@ public sealed class NativeClusterOps(McpConfig config, KubernetesReader reader) 
         var trimmed = text.TrimStart();
         if (trimmed.StartsWith('{'))
         {
-            return Dashboard.DashboardJson.ExtractLogs(text);
+            return SensitiveDataRedactor.Redact(Dashboard.DashboardJson.ExtractLogs(text));
         }
 
-        return text.TrimEnd();
+        return SensitiveDataRedactor.Redact(text.TrimEnd());
     }
 
     public async Task<string> ListEventsAsync(string @namespace, string? involvedObject)
@@ -91,18 +108,24 @@ public sealed class NativeClusterOps(McpConfig config, KubernetesReader reader) 
 
         var ordered = list.Items
             .OrderByDescending(e => e.LastTimestamp ?? e.EventTime ?? e.CreationTimestamp())
-            .Take(config.MaxRows);
+            .ToList();
+        var slice = ordered.Take(config.MaxRows).ToList();
 
-        var rows = ordered.Select(ev => (IReadOnlyList<string>)
+        var rows = slice.Select(ev => (IReadOnlyList<string>)
         [
             KubernetesReader.Age(ev.LastTimestamp ?? ev.EventTime ?? ev.CreationTimestamp()),
             ev.Type ?? "-",
             ev.Reason ?? "-",
             ev.InvolvedObject?.Kind ?? "-",
             ev.InvolvedObject?.Name ?? "-",
-            ev.Message ?? "-",
+            SensitiveDataRedactor.Redact(ev.Message ?? "-"),
         ]);
-        return KubernetesReader.Table(["AGE", "TYPE", "REASON", "KIND", "OBJECT", "MESSAGE"], rows);
+        return KubernetesReader.WithTruncation(
+            KubernetesReader.Table(["AGE", "TYPE", "REASON", "KIND", "OBJECT", "MESSAGE"], rows),
+            slice.Count,
+            ordered.Count,
+            config.MaxRows,
+            "Filtre por involvedObject.");
     }
 
     public async Task<string> ListDeploymentsAsync(string @namespace, string? labelSelector)
@@ -111,14 +134,20 @@ public sealed class NativeClusterOps(McpConfig config, KubernetesReader reader) 
             @namespace,
             labelSelector: EmptyToNull(labelSelector)).ConfigureAwait(false);
 
-        var rows = list.Items.Take(config.MaxRows).Select(d => (IReadOnlyList<string>)
+        var slice = list.Items.Take(config.MaxRows).ToList();
+        var rows = slice.Select(d => (IReadOnlyList<string>)
         [
             d.Name(),
             $"{d.Status?.ReadyReplicas ?? 0}/{d.Spec?.Replicas ?? 0}",
             (d.Status?.UnavailableReplicas ?? 0).ToString(),
             KubernetesReader.Age(d.CreationTimestamp()),
         ]);
-        return KubernetesReader.Table(["NAME", "READY", "UNAVAILABLE", "AGE"], rows);
+        return KubernetesReader.WithTruncation(
+            KubernetesReader.Table(["NAME", "READY", "UNAVAILABLE", "AGE"], rows),
+            slice.Count,
+            list.Items.Count,
+            config.MaxRows,
+            "Use labelSelector para reduzir a lista.");
     }
 
     public async Task<string> ListReplicaSetsAsync(string @namespace, string? labelSelector)
@@ -127,13 +156,19 @@ public sealed class NativeClusterOps(McpConfig config, KubernetesReader reader) 
             @namespace,
             labelSelector: EmptyToNull(labelSelector)).ConfigureAwait(false);
 
-        var rows = list.Items.Take(config.MaxRows).Select(rs => (IReadOnlyList<string>)
+        var slice = list.Items.Take(config.MaxRows).ToList();
+        var rows = slice.Select(rs => (IReadOnlyList<string>)
         [
             rs.Name(),
             $"{rs.Status?.ReadyReplicas ?? 0}/{rs.Spec?.Replicas ?? 0}",
             KubernetesReader.Age(rs.CreationTimestamp()),
         ]);
-        return KubernetesReader.Table(["NAME", "READY", "AGE"], rows);
+        return KubernetesReader.WithTruncation(
+            KubernetesReader.Table(["NAME", "READY", "AGE"], rows),
+            slice.Count,
+            list.Items.Count,
+            config.MaxRows,
+            "Use labelSelector para reduzir a lista.");
     }
 
     public async Task<string> ListServicesAsync(string @namespace)
@@ -224,8 +259,8 @@ public sealed class NativeClusterOps(McpConfig config, KubernetesReader reader) 
             [
                 pod.Metadata?.Name ?? "-",
                 c.Name,
-                c.Usage?["cpu"]?.ToString() ?? "-",
-                c.Usage?["memory"]?.ToString() ?? "-",
+                Dashboard.DashboardStatus.FormatCpu(c.Usage?["cpu"]?.ToString() ?? "-"),
+                Dashboard.DashboardStatus.FormatMemory(c.Usage?["memory"]?.ToString() ?? "-"),
             ]));
 
         return KubernetesReader.Table(["POD", "CONTAINER", "CPU", "MEMORY"], rows);
@@ -243,6 +278,23 @@ public sealed class NativeClusterOps(McpConfig config, KubernetesReader reader) 
 
     private static string? EmptyToNull(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private static bool MatchesName(string name, string? prefix, string? workload)
+    {
+        if (!string.IsNullOrWhiteSpace(prefix) &&
+            !name.StartsWith(prefix.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(workload) &&
+            !name.Contains(workload.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
+    }
 
     private static string Ready(V1Pod pod)
     {

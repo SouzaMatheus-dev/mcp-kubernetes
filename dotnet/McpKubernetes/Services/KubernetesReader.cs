@@ -153,11 +153,11 @@ public sealed class KubernetesReader
     {
         try
         {
-            return await action().ConfigureAwait(false);
+            return SensitiveDataRedactor.Redact(await action().ConfigureAwait(false));
         }
         catch (HttpOperationException ex)
         {
-            return FormatHttpError(ex);
+            return SensitiveDataRedactor.Redact(FormatHttpError(ex));
         }
         catch (InvalidOperationException ex) when (
             ex.Message.Contains("element of type 'String'", StringComparison.OrdinalIgnoreCase))
@@ -167,7 +167,7 @@ public sealed class KubernetesReader
         }
         catch (Exception ex)
         {
-            return $"Erro ao consultar o cluster: {ex.Message}";
+            return SensitiveDataRedactor.Redact($"Erro ao consultar o cluster: {ex.Message}");
         }
     }
 
@@ -239,6 +239,22 @@ public sealed class KubernetesReader
         return sb.ToString();
     }
 
+    public static string WithTruncation(string table, int shown, int total, int limit, string refine)
+    {
+        if (total <= shown && shown < limit)
+        {
+            return table;
+        }
+
+        if (total <= shown)
+        {
+            return table;
+        }
+
+        return table + Environment.NewLine +
+               $"Aviso: lista truncada. Exibidas {shown} de {total} (limite {limit}). {refine}";
+    }
+
     public static string YamlOrRedacted(object resource, string kind)
     {
         if (IsSecretKind(kind))
@@ -246,7 +262,7 @@ public sealed class KubernetesReader
             return RedactSecret(resource);
         }
 
-        return KubernetesYaml.Serialize(resource);
+        return SensitiveDataRedactor.RedactYaml(KubernetesYaml.Serialize(resource));
     }
 
     public static bool IsSecretKind(string kind) =>

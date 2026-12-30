@@ -22,8 +22,14 @@ public sealed class ClusterOpsRouter(
     public Task<string> ListNamespacesAsync() =>
         InvokeAsync(ops => ops.ListNamespacesAsync());
 
-    public Task<string> ListPodsAsync(string @namespace, string? labelSelector) =>
-        InvokeAsync(ops => ops.ListPodsAsync(@namespace, labelSelector));
+    public Task<string> ListPodsAsync(
+        string @namespace,
+        string? labelSelector,
+        string? prefix = null,
+        string? workload = null,
+        int? limite = null,
+        int? pagina = null) =>
+        InvokeAsync(ops => ops.ListPodsAsync(@namespace, labelSelector, prefix, workload, limite, pagina));
 
     public Task<string> GetPodAsync(string name, string @namespace) =>
         InvokeAsync(ops => ops.GetPodAsync(name, @namespace));
