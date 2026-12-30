@@ -135,7 +135,7 @@ Usa kubeconfig (o mesmo que o `kubectl`). Não coloque usuário/senha do Rancher
         "K8S_API_MODE": "native",
         "KUBECONFIG": "C:\\Users\\SEU-USUARIO\\.kube\\config",
         "K8S_CONTEXT": "nome-do-contexto",
-        "K8S_NAMESPACE": "saf",
+        "K8S_NAMESPACE": "app-prod",
         "K8S_READONLY": "true"
       }
     }
@@ -163,7 +163,7 @@ O portal **não** é a API do control plane. O MCP traduz para rotas no singular
         "K8S_API_MODE": "dashboard",
         "K8S_SERVER": "https://seu-dashboard.exemplo.interno",
         "K8S_TOKEN": "",
-        "K8S_NAMESPACE": "saf",
+        "K8S_NAMESPACE": "app-prod",
         "K8S_SKIP_TLS_VERIFY": "true",
         "K8S_READONLY": "true"
       }
@@ -215,7 +215,7 @@ Uma entrada por portal. O token de um Dashboard **não** vale no outro.
         "K8S_API_MODE": "dashboard",
         "K8S_SERVER": "https://dashboard-a.exemplo.interno",
         "K8S_TOKEN": "",
-        "K8S_NAMESPACE": "saf",
+        "K8S_NAMESPACE": "app-prod",
         "K8S_SKIP_TLS_VERIFY": "true",
         "K8S_READONLY": "true"
       }
@@ -228,7 +228,7 @@ Uma entrada por portal. O token de um Dashboard **não** vale no outro.
         "K8S_API_MODE": "dashboard",
         "K8S_SERVER": "https://dashboard-b.exemplo.interno",
         "K8S_TOKEN": "",
-        "K8S_NAMESPACE": "saf",
+        "K8S_NAMESPACE": "app-prod",
         "K8S_SKIP_TLS_VERIFY": "true",
         "K8S_READONLY": "true"
       }
@@ -239,8 +239,8 @@ Uma entrada por portal. O token de um Dashboard **não** vale no outro.
       "trust": false,
       "env": {
         "K8S_API_MODE": "native",
-        "K8S_CONTEXT": "local-saf",
-        "K8S_NAMESPACE": "saf",
+        "K8S_CONTEXT": "local-app",
+        "K8S_NAMESPACE": "app-prod",
         "K8S_READONLY": "true"
       }
     }
@@ -308,7 +308,7 @@ deve responder com cluster, host e `modo=somente_leitura`.
 "env": {
   "KUBECONFIG": "C:\\Users\\SEU-USUARIO\\.kube\\config-readonly",
   "K8S_CONTEXT": "prod-ro",
-  "K8S_NAMESPACE": "saf-prod",
+  "K8S_NAMESPACE": "app-prod",
   "K8S_READONLY": "true"
 }
 ```
@@ -360,9 +360,9 @@ Configure **uma entrada por cluster/contexto**. Troque o alvo com o parâmetro
 ```text
 contexto_atual()
 listar_namespaces()
-listar_deployments(namespace="saf-prod")
-listar_pods(namespace="saf-prod", labelSelector="app=payment-api")
-logs_pod(name="payment-api-7d9f", namespace="saf-prod", tail=150, previous=true)
+listar_deployments(namespace="app-prod")
+listar_pods(namespace="app-prod", labelSelector="app=payment-api")
+logs_pod(name="payment-api-7d9f", namespace="app-prod", tail=150, previous=true)
 ```
 
 Dois ambientes (DEV + PROD) = duas entradas no `settings.json`, cada uma com
@@ -436,9 +436,9 @@ Não varra o cluster. Vá do sintoma ao recurso:
 
 Exemplos de pedido ao agente:
 
-- “A API payment-api no namespace saf-prod está retornando 500.”
+- “A API payment-api no namespace app-prod está retornando 500.”
 - “O pod payment-api-7d9f está reiniciando. Investigue sem alterar nada.”
-- “Liste events Warning de saf-prod dos últimos minutos.”
+- “Liste events Warning de app-prod dos últimos minutos.”
 
 ---
 
@@ -500,7 +500,7 @@ https://github.com/SouzaMatheus-dev/mcp-kubernetes
 | Dashboard 401 | token do portal expirado | renove no login do Dashboard; atualize o env local |
 | `Bloqueado: informe namespace` | sem `namespace` e sem `K8S_NAMESPACE` | Passe o namespace na tool ou no `env` |
 | log vazio | pod novo ou container errado | `obter_pod`; tente `previous=true` |
-| `element of type 'String' ... type 'Object'` | MCP &lt; 0.1.5 no Dashboard (k8s1/k8s3) | `dotnet tool update --global McpKubernetes` → 0.1.5+ e `/mcp reload` |
+| `element of type 'String' ... type 'Object'` | MCP &lt; 0.1.5 no modo Dashboard | `dotnet tool update --global McpKubernetes` → 0.1.5+ e `/mcp reload` |
 | `uso_recursos_pods` falha | sem metrics-server | Siga sem CPU/mem; não é bloqueante |
 | contexto errado | vários clusters no kubeconfig | defina `K8S_CONTEXT` ou `KUBECONFIG` |
 

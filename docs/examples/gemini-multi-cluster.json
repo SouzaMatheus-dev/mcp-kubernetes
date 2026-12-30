@@ -8,7 +8,7 @@
         "K8S_API_MODE": "dashboard",
         "K8S_SERVER": "https://seu-dashboard.exemplo.interno",
         "K8S_TOKEN": "",
-        "K8S_NAMESPACE": "saf",
+        "K8S_NAMESPACE": "app-prod",
         "K8S_SKIP_TLS_VERIFY": "true",
         "K8S_READONLY": "true"
       }
@@ -19,8 +19,8 @@
       "trust": false,
       "env": {
         "K8S_API_MODE": "native",
-        "K8S_CONTEXT": "local-saf",
-        "K8S_NAMESPACE": "saf",
+        "K8S_CONTEXT": "local-app",
+        "K8S_NAMESPACE": "app-prod",
         "K8S_READONLY": "true"
       }
     }

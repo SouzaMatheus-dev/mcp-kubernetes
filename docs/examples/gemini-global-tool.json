@@ -6,7 +6,7 @@
       "trust": false,
       "env": {
         "K8S_READONLY": "true",
-        "K8S_NAMESPACE": "saf-prod"
+        "K8S_NAMESPACE": "app-prod"
       }
     }
   }
