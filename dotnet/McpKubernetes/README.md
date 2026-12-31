@@ -17,7 +17,8 @@ Servidor **MCP especialista em Kubernetes**, **somente leitura**.
 
 Conecte **Gemini CLI**, **VS Code**, **Claude Desktop** ou qualquer cliente MCP
 ao cluster usando o **kubeconfig do operador** — sem apply, delete, patch,
-scale, rollout restart ou exec.
+scale, rollout restart ou exec. Manifestos e objetos JSON saem compactos, sem
+indentação, para gastar menos tokens no histórico do agente.
 
 O MCP **observa, lista e explica**. Quem altera o cluster é um humano.
 

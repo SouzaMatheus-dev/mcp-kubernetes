@@ -7,7 +7,7 @@ internal static class DashboardJson
 {
     internal static readonly JsonSerializerOptions Pretty = new()
     {
-        WriteIndented = true,
+        WriteIndented = false,
     };
 
     internal static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
