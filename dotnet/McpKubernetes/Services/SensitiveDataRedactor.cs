@@ -35,7 +35,7 @@ public static partial class SensitiveDataRedactor
     {
         var node = JsonNode.Parse(element.GetRawText());
         RedactNode(node, parentName: null);
-        var json = node?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "{}";
+        var json = node?.ToJsonString(new JsonSerializerOptions { WriteIndented = false }) ?? "{}";
         return Redact(json);
     }
 
